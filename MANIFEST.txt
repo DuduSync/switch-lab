@@ -1,20 +1,5 @@
-switch-lab 0.1.0
-date: 2026-11-30T11:28:39-03:00
-eden: ef22d01ad266118edfd67c7e04a07e4f019023a8
-render: lavapipe (proot glibc)
-validated: NRO sdl2-simple (22 FPS); Celeste NSP
-files:
-./CHANGELOG.md
-./MANIFEST.txt
-./README.md
-./REPORT.md
-./SHA256SUMS
-./VERSION
-./bin/eden-cli
-./games/sdl2-simple.nro
-./lib/libSDL3.so.0.4.2
-./logs/release-test.log
-./mcp/switch_lab_mcp.py
-./scripts/eden-config.py
-./scripts/run-emu.sh
-./shots/release-0.1-nro.png
+switch-lab 0.5.0
+date: 2026-11-30
+mode: Safe / headless Turnip
+bench: Celeste 60.0 fps avg; RSS ~1.9 GB; PSS ~1.3 GB; CPU ~127%; 42 threads
+baseline 0.4: RSS 4.0-4.6 GB; PSS 3.6-3.7 GB; CPU 166-176%; 46 threads

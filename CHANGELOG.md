@@ -1,17 +1,17 @@
 # Changelog — switch-lab
 
-## 0.1.0 — 2026-11-30
+## 0.5.0 — 2026-11-30
 
-- Primeira release estável isolada em `~/switch-lab-0.1`.
-- Eden `ef22d01ad266118edfd67c7e04a07e4f019023a8` compilado em proot Ubuntu (glibc, SDL3/X11).
-- Xvfb `:99` + openbox + `ffmpeg x11grab` + `xdotool`.
-- MCP stdio com 15 tools e estado persistente.
-- Vulkan via lavapipe (software); Turnip/Adreno falha no build glibc (`VK_ERROR_INITIALIZATION_FAILED`).
-- Validado: NRO `sdl2-simple.nro` e Celeste NSP (título, menu, gameplay) — inclusive rodando pela MCP da própria 0.1.
-- Input: `keyboard_enabled=true`; foco real via openbox/xdotool.
-- Config/keys/saves isolados em `home/` (não usa `/root/.config` do lab dev).
+- Safe/econômico: RSS 4,0–4,6 → ~1,9 GB; PSS 3,6–3,7 → ~1,3 GB; CPU 166–176% → ~127%.
+- 60,0 FPS no Celeste mantidos.
+- Áudio nulo/dummy, docked, captura 5 s, config por seção (`key\default=false`).
+- Removido tuning de mimalloc que causava crash no load.
 
-### Limitações conhecidas
+## 0.4.0
+- Turnip headless 59,5 FPS; PPM capture; FIFO input.
 
-- Performance de software (3–13 FPS no Celeste 0.5x); meta de 60 FPS depende do Turnip nativo (em desenvolvimento).
-- NSP exige `prod.keys` local (600) e não é distribuído.
+## 0.3.0
+- Quiet logging; lavapipe ~13 FPS.
+
+## 0.2.0 / 0.1.0
+- Perfis/benchmark; primeira release estável.
