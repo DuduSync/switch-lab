@@ -1,20 +1,6 @@
-switch-lab 0.1.0
-date: 2026-11-30T11:28:39-03:00
+switch-lab 0.3.0
+date: 2026-11-30
 eden: ef22d01ad266118edfd67c7e04a07e4f019023a8
 render: lavapipe (proot glibc)
-validated: NRO sdl2-simple (22 FPS); Celeste NSP
-files:
-./CHANGELOG.md
-./MANIFEST.txt
-./README.md
-./REPORT.md
-./SHA256SUMS
-./VERSION
-./bin/eden-cli
-./games/sdl2-simple.nro
-./lib/libSDL3.so.0.4.2
-./logs/release-test.log
-./mcp/switch_lab_mcp.py
-./scripts/eden-config.py
-./scripts/run-emu.sh
-./shots/release-0.1-nro.png
+bench: NRO 23.4 fps avg; Celeste 12.9 fps avg (balanced, quiet logging)
+turnip: blocked by DRI3; native Wayland fails VK_ERROR_SURFACE_LOST_KHR -> mutex

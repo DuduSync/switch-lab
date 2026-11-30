@@ -289,6 +289,40 @@ def tool_fps() -> dict:
     return text_result(json.dumps({"fps": fps, "windows": windows}, ensure_ascii=False))
 
 
+def tool_benchmark(seconds: int = 10) -> dict:
+    """Amostra FPS do título da janela por N segundos e devolve estatísticas."""
+    seconds = max(3, min(int(seconds), 30))
+    st = load_state()
+    samples = []
+    for _ in range(seconds):
+        rc, out = run(["xdotool", "search", "--name", "Eden"])
+        if rc == 0 and out.split():
+            _, name = run(["xdotool", "getwindowname", out.split()[0]])
+            m = re.search(r"FPS:\s*([0-9]+(?:\.[0-9]+)?)", name or "")
+            if m:
+                samples.append(float(m.group(1)))
+        time.sleep(1)
+    zones = {}
+    for path in glob.glob("/sys/class/thermal/thermal_zone*/temp"):
+        try:
+            n = Path(path).parent.joinpath("type").read_text().strip()
+            if re.search(r"gpu|cpu", n, re.I):
+                zones[n] = round(int(Path(path).read_text().strip()) / 1000.0, 1)
+        except Exception:
+            pass
+    result = {
+        "seconds": seconds,
+        "samples": len(samples),
+        "fps_avg": round(sum(samples) / len(samples), 1) if samples else None,
+        "fps_min": min(samples) if samples else None,
+        "fps_max": max(samples) if samples else None,
+        "temp_c": zones,
+        "game": st.get("game"),
+        "backend": st.get("backend"),
+    }
+    return text_result(json.dumps(result, ensure_ascii=False))
+
+
 def tool_temperature() -> dict:
     zones = {}
     for path in sorted(glob.glob("/sys/class/thermal/thermal_zone*/temp")):
@@ -409,6 +443,9 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}}},
     {"name": "lab_temperature", "description": "Temperaturas de CPU/GPU/DDR/bateria via sysfs, em °C.",
      "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "lab_benchmark", "description": "Amostra FPS do título do Eden por N segundos; retorna média/min/máx, temperaturas e jogo.",
+     "inputSchema": {"type": "object", "properties": {
+         "seconds": {"type": "integer", "default": 10}}}},
     {"name": "lab_record", "description": "Grava o Xvfb em MP4 (x11grab + libx264).",
      "inputSchema": {"type": "object", "properties": {
          "action": {"type": "string", "enum": ["start", "stop"], "default": "start"}}}},
@@ -461,6 +498,7 @@ DISPATCH = {
     "lab_log": lambda a: tool_log(int(a.get("lines", 80)), str(a.get("grep", ""))),
     "lab_fps": lambda a: tool_fps(),
     "lab_temperature": lambda a: tool_temperature(),
+    "lab_benchmark": lambda a: tool_benchmark(int(a.get("seconds", 10))),
     "lab_record": lambda a: tool_record(a.get("action", "start")),
     "lab_probe": lambda a: tool_probe(),
 }
@@ -475,7 +513,7 @@ def handle(msg: dict) -> dict | None:
         return {"jsonrpc": "2.0", "id": mid, "result": {
             "protocolVersion": version,
             "capabilities": {"tools": {"listChanged": False}},
-            "serverInfo": {"name": "switch-lab-mcp", "version": "0.1.0"},
+            "serverInfo": {"name": "switch-lab-mcp", "version": "0.3.0"},
             "instructions": "Laboratório Switch headless no Termux. Use lab_status, lab_start, lab_screenshot, lab_input_*, lab_log, lab_fps, lab_temperature e lab_restart. Nada é enviado à rede.",
         }}
     if method in ("notifications/initialized", "notifications/cancelled"):
