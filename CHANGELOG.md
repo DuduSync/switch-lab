@@ -1,17 +1,22 @@
 # Changelog — switch-lab
 
-## 0.1.0 — 2026-11-30
+## 0.4.0 — 2026-11-30
 
-- Primeira release estável isolada em `~/switch-lab-0.1`.
-- Eden `ef22d01ad266118edfd67c7e04a07e4f019023a8` compilado em proot Ubuntu (glibc, SDL3/X11).
-- Xvfb `:99` + openbox + `ffmpeg x11grab` + `xdotool`.
-- MCP stdio com 15 tools e estado persistente.
-- Vulkan via lavapipe (software); Turnip/Adreno falha no build glibc (`VK_ERROR_INITIALIZATION_FAILED`).
-- Validado: NRO `sdl2-simple.nro` e Celeste NSP (título, menu, gameplay) — inclusive rodando pela MCP da própria 0.1.
-- Input: `keyboard_enabled=true`; foco real via openbox/xdotool.
-- Config/keys/saves isolados em `home/` (não usa `/root/.config` do lab dev).
+- Eden nativo bionic + Turnip/Adreno 830 + `VK_EXT_headless_surface`: **59,5 FPS no Celeste**.
+- `--headless` no `eden-cli`; sem X11/proot/DRI3.
+- Captura PPM interna (`SWITCH_LAB_CAPTURE`) e `lab_screenshot` em PNG.
+- Input por FIFO SDL (`SWITCH_LAB_CONTROL`); A avançou o Celeste para o menu.
+- MCP 15 tools; benchmark lê `HeadlessPerf`.
+- Patch GPL documentado em `patches/eden-headless-turnip.patch`.
 
-### Limitações conhecidas
+## 0.3.0
 
-- Performance de software (3–13 FPS no Celeste 0.5x); meta de 60 FPS depende do Turnip nativo (em desenvolvimento).
-- NSP exige `prod.keys` local (600) e não é distribuído.
+- Quiet logging: NRO 23,4 FPS / Celeste 12,9 FPS no lavapipe.
+
+## 0.2.0
+
+- Perfis e benchmark; NRO 19,1 / Celeste 9,9 FPS.
+
+## 0.1.0
+
+- Primeira release estável (proot/lavapipe).

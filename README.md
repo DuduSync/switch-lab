@@ -1,69 +1,61 @@
-# switch-lab 0.1 — release estável
+# switch-lab 0.4 — Turnip headless 60 FPS
 
-Laboratório headless de Switch no Termux, **sem APK**. Esta pasta é isolada da versão de desenvolvimento (`~/switch-lab`): binário, SDL3, config, estado, prints e logs ficam aqui.
+Release isolada em `~/switch-lab-0.4`. **Sem proot, sem X11, sem APK**: Eden nativo bionic + Turnip/Adreno 830 + surface Vulkan headless + captura PPM + input por FIFO SDL.
 
-## O que funciona nesta release
+## Resultado medido
 
-- Eden `ef22d01ad266118edfd67c7e04a07e4f019023a8` (`yuzu-cmd`/`eden-cli`) em proot Ubuntu glibc.
-- Xvfb `:99` 1280x720 + openbox + screenshot/input via `ffmpeg`/`xdotool`.
-- MCP local com 15 tools (`lab_start`, `lab_stop`, `lab_restart`, `lab_screenshot`, `lab_input_*`, `lab_log`, `lab_fps`, `lab_temperature`, `lab_status`, `lab_record`, `lab_probe`).
-- Vulkan por **lavapipe (software)** — compatível e estável; Turnip/Adreno ainda falha neste build glibc.
-- NRO e NSP (NSP precisa de `prod.keys` local em `home/.local/share/eden/keys/prod.keys`, modo 600).
-- Validado com NRO `games/sdl2-simple.nro` (frame real) e Celeste NSP **também na 0.1** (intro/título/menu; 2–3 FPS no lavapipe em 0.5x).
+- Celeste NSP: **59,5 FPS médio** (59,3–59,8), 100% speed, no S25 Ultra.
+- Frame real entregue pelo `lab_screenshot` (PNG do framebuffer, não tela preta).
+- Input `lab_input_key({combo:"a"})` avançou do “Adjust Screen Size” para o menu CLIMB.
+- Temperaturas: CPU ~60–62 °C, GPU ~54–56 °C.
 
-## Início rápido
+## Como funciona
+
+- `bin/eden-cli`: build nativo bionic do Eden `ef22d01…` com patch `patches/eden-headless-turnip.patch`.
+- `--headless`: não cria janela; usa `VK_EXT_headless_surface` e swapchain headless.
+- `SWITCH_LAB_CAPTURE`: o Eden copia o framebuffer para PPM a cada N segundos.
+- `SWITCH_LAB_CONTROL`: FIFO lê `key <nome> down|up|tap` e injeta eventos SDL no guest.
+- `scripts/run-headless.sh`: configura HOME/XDG isolados, Turnip ICD do Termux, chaves locais 600.
+
+## Uso direto
 
 ```sh
-# display
-Xvfb :99 -screen 0 1280x720x24 -ac -listen tcp -nolisten unix &
-openbox --sm-disable &
-export DISPLAY=:99
-
-# NRO
-SWITCH_LAB_GAME=$HOME/switch-lab-0.1/games/sdl2-simple.nro \
-  bash ~/switch-lab-0.1/scripts/run-emu.sh
-
-# print
-ffmpeg -f x11grab -video_size 1280x720 -framerate 5 -i :99.0 -frames:v 1 -y shot.png
+SWITCH_LAB_GAME=$HOME/switch-lab-0.4/games/sdl2-simple.nro \
+  bash ~/switch-lab-0.4/scripts/run-headless.sh
+# frame:
+ls ~/switch-lab-0.4/shots/headless.ppm
+# input:
+printf 'key a tap\n' > ~/switch-lab-0.4/state/control.fifo
 ```
 
-## MCP
-
-Registrado no OpenCode como `switch-lab-0.1` (stdio, `protocol: legacy`). Exemplo:
+MCP: `switch-lab-0.4` / `tools["switch_lab_0_4"]`.
 
 ```js
-await tools["switch_lab_0_1"].lab_start({game:".../jogo.nro", backend:"vulkan"});
-await tools["switch_lab_0_1"].lab_screenshot({});
+await tools["switch_lab_0_4"].lab_start({game:"...nsp"});
+await tools["switch_lab_0_4"].lab_benchmark({seconds:10});
+await tools["switch_lab_0_4"].lab_input_key({combo:"a"});
+await tools["switch_lab_0_4"].lab_screenshot({});
 ```
 
-Se o nome normalizado for outro, confira em `/mcps` ou `opencode mcp list`.
+## Dependências (Termux)
+
+`pkg install mesa-vulkan-icd-freedreno vulkan-loader-generic ffmpeg` + libs já usadas pelo build (boost, ffmpeg, openssl, hidapi, etc.). O ICD precisa ser o Turnip 26.3.1 do Termux (`$PREFIX/share/vulkan/icd.d/freedreno_icd.aarch64.json`).
 
 ## Limitações honestas
 
-- Renderização em **lavapipe**: 3–13 FPS no Celeste a 0.5x. Não é 60 FPS; a aceleração real (Turnip) está em desenvolvimento na pasta `~/switch-lab`.
-- NSP: usar somente arquivos do dono; não subir para serviços externos. `prod.keys`/`title.keys` nunca vão para git nem para esta pasta (apenas link/cópia 600 local).
-- Não rode esta release e a dev ao mesmo tempo no mesmo `:99` sem necessidade.
+- `lab_record` ainda não grava vídeo; use screenshots em sequência.
+- Áudio headless não tem saída (sem sink); o jogo roda mudo.
+- NSP exige dump/keys do dono; nada é distribuído nem enviado à rede.
+- O patch é local/pessoal; não é PR no Eden. Fonte e commit estão documentados.
 
 ## Estrutura
 
 ```
-bin/eden-cli              binário Eden (glibc)
-lib/libSDL3.so*           SDL3 com X11
-scripts/run-emu.sh        launcher isolado
-scripts/eden-config.py    ajuste idempotente do ini
-mcp/switch_lab_mcp.py     servidor MCP
-games/                    NROs de teste
-home/                     HOME/XDG isolados (config, saves, keys)
-shots/ logs/ state/       artefatos
-VERSION SHA256SUMS        proveniência
+bin/eden-cli              Eden nativo bionic
+scripts/run-headless.sh   launcher headless
+scripts/eden-config.py    config isolada
+mcp/switch_lab_mcp.py     MCP (screenshot PPM, FPS, input FIFO)
+patches/                  diff contra Eden ef22d01
+docs/screenshots/         provas reais
+games/                    NRO de teste (não vai pro git)
 ```
-
-## Reverter/remover
-
-Apagar esta pasta não afeta `~/switch-lab` (dev), o proot Ubuntu nem seus jogos. Para parar processos: `pkill -f switch-lab-0.1`.
-
-## Repositório
-
-- https://github.com/DuduSync/switch-lab
-- Release 0.1: binário Eden + scripts + MCP. Jogos, chaves e firmware **não** entram no git.
-- Print do NRO validado: `docs/screenshots/nro-0.1.png`.

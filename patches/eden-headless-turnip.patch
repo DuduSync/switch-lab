@@ -1,0 +1,444 @@
+diff --git a/src/common/host_memory.cpp b/src/common/host_memory.cpp
+index 75a9da8..1ae57f7 100644
+--- a/src/common/host_memory.cpp
++++ b/src/common/host_memory.cpp
+@@ -60,7 +60,7 @@
+ #include "common/host_memory.h"
+ #include "common/logging.h"
+ 
+-#if defined(__ANDROID__) && __ANDROID_API__ < 30
++#if !defined(__ANDROID__) || (defined(__ANDROID__) && __ANDROID_API__ < 30)
+ #include <sys/syscall.h>
+ #ifndef MFD_CLOEXEC
+ #define MFD_CLOEXEC 0x0001U
+diff --git a/src/core/debugger/debugger.cpp b/src/core/debugger/debugger.cpp
+index 7c887ad..d319dc9 100644
+--- a/src/core/debugger/debugger.cpp
++++ b/src/core/debugger/debugger.cpp
+@@ -10,9 +10,7 @@
+ 
+ #include <boost/asio.hpp>
+ #include <boost/version.hpp>
+-#if BOOST_VERSION > 108400 && (!defined(_WINDOWS) && !defined(__ANDROID__)) || defined(YUZU_BOOST_v1)
+ #define USE_BOOST_v1
+-#endif
+ #ifdef USE_BOOST_v1
+ #include <boost/process/v1/async_pipe.hpp>
+ #else
+diff --git a/src/core/launch_params.cpp b/src/core/launch_params.cpp
+index 0dd0f55..8f89e06 100644
+--- a/src/core/launch_params.cpp
++++ b/src/core/launch_params.cpp
+@@ -29,6 +29,7 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
+         {"debug", no_argument, 0, 'd'},
+         {"config", required_argument, 0, 'c'},
+         {"fullscreen", no_argument, 0, 'f'},
++        {"headless", no_argument, 0, 'H'},
+         {"help", no_argument, 0, 'h'},
+         {"game", required_argument, 0, 'g'},
+         {"multiplayer", required_argument, 0, 'm'},
+@@ -44,7 +45,7 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
+     };
+ 
+     while (optind < argc) {
+-        if (int arg = getopt_long(argc, argv, "dc:fhg:m:p:u:vinsx", long_options, &option_index); arg != -1) {
++        if (int arg = getopt_long(argc, argv, "dc:fHhg:m:p:u:vinsx", long_options, &option_index); arg != -1) {
+             switch (char(arg)) {
+             case 'd':
+                 p.override_gdb_port = uint16_t(atoi(optarg));
+@@ -56,6 +57,10 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
+                 p.fullscreen = true;
+                 LOG_INFO(Frontend, "Starting in fullscreen mode...");
+                 break;
++            case 'H':
++                p.headless = true;
++                LOG_INFO(Frontend, "Starting in headless mode...");
++                break;
+             case 'h':
+                 p.print_help = true;
+                 break;
+@@ -190,6 +195,7 @@ void ApplyLaunchParams(LaunchParams const& lp) noexcept {
+             " [options] <filename>\n"
+             "-c, --config          Load the specified configuration file\n"
+             "-f, --fullscreen      Start in fullscreen mode\n"
++            "-H, --headless        Headless Vulkan (no visible window)\n"
+             "-g, --game            File path of the game to load\n"
+             "-h, --help            Display this help and exit\n"
+             "-m, --multiplayer=nick:password@address:port"
+diff --git a/src/core/launch_params.h b/src/core/launch_params.h
+index 4da30fc..b6e489f 100644
+--- a/src/core/launch_params.h
++++ b/src/core/launch_params.h
+@@ -26,6 +26,7 @@ struct LaunchParams {
+     u16 port = Network::DefaultRoomPort;
+     bool use_multiplayer = false;
+     bool fullscreen = false;
++    bool headless = false;
+     bool force_null_render = false;
+     bool force_single_core = false;
+     // print
+diff --git a/src/video_core/renderer_vulkan/vk_turbo_mode.cpp b/src/video_core/renderer_vulkan/vk_turbo_mode.cpp
+index 095908b..ebe60b0 100644
+--- a/src/video_core/renderer_vulkan/vk_turbo_mode.cpp
++++ b/src/video_core/renderer_vulkan/vk_turbo_mode.cpp
+@@ -4,7 +4,7 @@
+ // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+-#if defined(__ANDROID__) && defined(ARCHITECTURE_arm64)
++#if 0
+ #include <adrenotools/driver.h>
+ #endif
+ 
+@@ -20,7 +20,7 @@ namespace Vulkan {
+ using namespace Common::Literals;
+ 
+ TurboMode::TurboMode(const vk::Instance& instance, const vk::InstanceDispatch& dld)
+-#ifndef __ANDROID__
++#if 1
+     : m_device{CreateDevice(instance, dld, VK_NULL_HANDLE)}, m_allocator{m_device}
+ #endif
+ {
+@@ -40,7 +40,7 @@ void TurboMode::QueueSubmitted() {
+ }
+ 
+ void TurboMode::Run(std::stop_token stop_token) {
+-#ifndef __ANDROID__
++#if 1
+     auto& dld = m_device.GetLogical();
+ 
+     // Allocate buffer. 2MiB should be sufficient.
+@@ -154,7 +154,7 @@ void TurboMode::Run(std::stop_token stop_token) {
+ #endif
+ 
+     while (!stop_token.stop_requested()) {
+-#ifdef __ANDROID__
++#if 0
+ #ifdef ARCHITECTURE_arm64
+         adrenotools_set_turbo(true);
+ #endif
+@@ -232,7 +232,7 @@ void TurboMode::Run(std::stop_token stop_token) {
+                    std::chrono::milliseconds{100};
+         });
+     }
+-#if defined(__ANDROID__) && defined(ARCHITECTURE_arm64)
++#if 0
+     adrenotools_set_turbo(false);
+ #endif
+ }
+diff --git a/src/video_core/renderer_vulkan/vk_turbo_mode.h b/src/video_core/renderer_vulkan/vk_turbo_mode.h
+index 6f95cf5..488d881 100644
+--- a/src/video_core/renderer_vulkan/vk_turbo_mode.h
++++ b/src/video_core/renderer_vulkan/vk_turbo_mode.h
+@@ -26,7 +26,7 @@ public:
+ private:
+     void Run(std::stop_token stop_token);
+ 
+-#ifndef __ANDROID__
++#if 1
+     Device m_device;
+     MemoryAllocator m_allocator;
+ #endif
+diff --git a/src/video_core/vulkan_common/vulkan_device.cpp b/src/video_core/vulkan_common/vulkan_device.cpp
+index 4897232..a68dfcf 100644
+--- a/src/video_core/vulkan_common/vulkan_device.cpp
++++ b/src/video_core/vulkan_common/vulkan_device.cpp
+@@ -31,7 +31,7 @@
+ #include "video_core/vulkan_common/vulkan_wrapper.h"
+ #include "video_core/gpu_logging/gpu_logging.h"
+ 
+-#if defined(__ANDROID__) && defined(ARCHITECTURE_arm64)
++#if 0
+ #include <adrenotools/bcenabler.h>
+ #include <android/api-level.h>
+ #endif
+@@ -317,7 +317,7 @@ VkFormatFeatureFlags GetFormatFeatures(VkFormatProperties properties, FormatType
+     return format_properties;
+ }
+ 
+-#if defined(__ANDROID__) && defined(ARCHITECTURE_arm64)
++#if 0
+ void OverrideBcnFormats(::Common::unordered_map<VkFormat, VkFormatProperties>& format_properties) {
+     // These properties are extracted from Adreno driver 512.687.0
+     constexpr VkFormatFeatureFlags tiling_features{VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+@@ -538,7 +538,7 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR
+                                features.workgroup_memory_explicit_layout,
+                                VK_KHR_WORKGROUP_MEMORY_EXPLICIT_LAYOUT_EXTENSION_NAME);
+ 
+-#if defined(__ANDROID__) && defined(ARCHITECTURE_arm64)
++#if 0
+         // BCn patching only safe on Android 9+ (API 28+). Older versions crash on driver load.
+         const auto major = (properties.properties.driverVersion >> 24) << 2;
+         const auto minor = (properties.properties.driverVersion >> 12) & 0xFFFU;
+diff --git a/src/video_core/vulkan_common/vulkan_instance.cpp b/src/video_core/vulkan_common/vulkan_instance.cpp
+index e1d83e8..7a27115 100644
+--- a/src/video_core/vulkan_common/vulkan_instance.cpp
++++ b/src/video_core/vulkan_common/vulkan_instance.cpp
+@@ -42,6 +42,8 @@ namespace {
+     extensions.reserve(6);
+     switch (window_type) {
+     case Core::Frontend::WindowSystemType::Headless:
++        extensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
++        extensions.push_back(VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME);
+         break;
+ #ifdef _WIN32
+     case Core::Frontend::WindowSystemType::Windows:
+diff --git a/src/video_core/vulkan_common/vulkan_surface.cpp b/src/video_core/vulkan_common/vulkan_surface.cpp
+index c599238..7b44578 100644
+--- a/src/video_core/vulkan_common/vulkan_surface.cpp
++++ b/src/video_core/vulkan_common/vulkan_surface.cpp
+@@ -17,6 +17,23 @@ vk::SurfaceKHR CreateSurface(
+     [[maybe_unused]] const vk::InstanceDispatch& dld = instance.Dispatch();
+     VkSurfaceKHR unsafe_surface = VkSurfaceKHR{};
+ 
++    if (window_info.type == Core::Frontend::WindowSystemType::Headless) {
++        const VkHeadlessSurfaceCreateInfoEXT headless_ci{
++            .sType = VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT,
++            .pNext = nullptr,
++            .flags = 0,
++        };
++        const auto vkCreateHeadlessSurfaceEXT =
++            reinterpret_cast<PFN_vkCreateHeadlessSurfaceEXT>(
++                dld.vkGetInstanceProcAddr(*instance, "vkCreateHeadlessSurfaceEXT"));
++        if (!vkCreateHeadlessSurfaceEXT ||
++            vkCreateHeadlessSurfaceEXT(*instance, &headless_ci, nullptr, &unsafe_surface) !=
++                VK_SUCCESS) {
++            LOG_ERROR(Render_Vulkan, "Failed to initialize headless Vulkan surface");
++            throw vk::Exception(VK_ERROR_INITIALIZATION_FAILED);
++        }
++    }
++
+ #ifdef _WIN32
+     if (window_info.type == Core::Frontend::WindowSystemType::Windows) {
+         const HWND hWnd = static_cast<HWND>(window_info.render_surface);
+diff --git a/src/yuzu_cmd/emu_window/emu_window_sdl3_vk.cpp b/src/yuzu_cmd/emu_window/emu_window_sdl3_vk.cpp
+index e2fe8bb..46612b3 100644
+--- a/src/yuzu_cmd/emu_window/emu_window_sdl3_vk.cpp
++++ b/src/yuzu_cmd/emu_window/emu_window_sdl3_vk.cpp
+@@ -4,8 +4,14 @@
+ // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include <chrono>
+ #include <cstdlib>
+ #include <cstdint>
++#include <fcntl.h>
++#include <sstream>
++#include <thread>
++#include <unistd.h>
++#include <sys/stat.h>
+ #include <memory>
+ #include <string>
+ 
+@@ -20,16 +26,81 @@
+ #include <SDL3/SDL_properties.h>
+ 
+ EmuWindow_SDL3_VK::EmuWindow_SDL3_VK(InputCommon::InputSubsystem* input_subsystem_,
+-                                     Core::System& system_, bool fullscreen)
++                                     Core::System& system_, bool fullscreen, bool headless)
+     : EmuWindow_SDL3{input_subsystem_, system_} {
+-    const std::string window_title = std::format("Eden {} | {}-{} (Vulkan)",
++    const std::string window_title = std::format("Eden {} | {}-{} (Vulkan{})",
+                                                  std::string_view{Common::g_build_name},
+                                                  std::string_view{Common::g_scm_branch},
+-                                                 std::string_view{Common::g_scm_desc});
+-    render_window =
+-        SDL_CreateWindow(window_title.c_str(), Layout::ScreenUndocked::Width,
+-                         Layout::ScreenUndocked::Height,
+-                         SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
++                                                 std::string_view{Common::g_scm_desc},
++                                                 headless ? " Headless" : "");
++    const SDL_WindowFlags window_flags =
++        headless ? SDL_WINDOW_HIDDEN : (SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
++    render_window = SDL_CreateWindow(window_title.c_str(), Layout::ScreenUndocked::Width,
++                                     Layout::ScreenUndocked::Height, window_flags);
++
++    if (headless) {
++        window_info.type = Core::Frontend::WindowSystemType::Headless;
++        window_info.display_connection = nullptr;
++        window_info.render_surface = nullptr;
++        OnResize();
++        OnMinimalClientAreaChangeRequest(GetActiveConfig().min_client_area_size);
++        SDL_PumpEvents();
++        LOG_INFO(Frontend, "Eden Version: {} | {}-{} (Vulkan Headless)",
++                 std::string_view{Common::g_build_name}, std::string_view{Common::g_scm_branch},
++                 std::string_view{Common::g_scm_desc});
++
++        if (const char* control_path = std::getenv("SWITCH_LAB_CONTROL")) {
++            control_thread = std::jthread(
++                [path = std::string(control_path)](std::stop_token token) {
++                    ::mkfifo(path.c_str(), 0600);
++                    const int fd = ::open(path.c_str(), O_RDWR | O_NONBLOCK);
++                    if (fd < 0) {
++                        LOG_ERROR(Frontend, "Failed to open headless control FIFO {}", path);
++                        return;
++                    }
++                    std::string pending;
++                    char buf[512];
++                    while (!token.stop_requested()) {
++                        const ssize_t got = ::read(fd, buf, sizeof(buf));
++                        if (got > 0) {
++                            pending.append(buf, static_cast<size_t>(got));
++                            size_t newline;
++                            while ((newline = pending.find('\n')) != std::string::npos) {
++                                std::istringstream line{pending.substr(0, newline)};
++                                pending.erase(0, newline + 1);
++                                std::string command, name, action;
++                                line >> command >> name >> action;
++                                if (command != "key" || name.empty()) {
++                                    continue;
++                                }
++                                const SDL_Keycode key = SDL_GetKeyFromName(name.c_str());
++                                if (key == SDLK_UNKNOWN) {
++                                    LOG_WARNING(Frontend, "Unknown headless key {}", name);
++                                    continue;
++                                }
++                                SDL_Event event{};
++                                event.type = action == "up" ? SDL_EVENT_KEY_UP : SDL_EVENT_KEY_DOWN;
++                                event.key.key = key;
++                                event.key.scancode = SDL_GetScancodeFromKey(key, nullptr);
++                                event.key.down = action != "up";
++                                event.key.repeat = false;
++                                SDL_PushEvent(&event);
++                                if (action == "tap") {
++                                    std::this_thread::sleep_for(std::chrono::milliseconds(60));
++                                    event.type = SDL_EVENT_KEY_UP;
++                                    event.key.down = false;
++                                    SDL_PushEvent(&event);
++                                }
++                            }
++                        } else {
++                            std::this_thread::sleep_for(std::chrono::milliseconds(20));
++                        }
++                    }
++                    ::close(fd);
++                });
++        }
++        return;
++    }
+ 
+     const SDL_PropertiesID window_props = SDL_GetWindowProperties(render_window);
+ 
+diff --git a/src/yuzu_cmd/emu_window/emu_window_sdl3_vk.h b/src/yuzu_cmd/emu_window/emu_window_sdl3_vk.h
+index 909eaa8..18bc47f 100644
+--- a/src/yuzu_cmd/emu_window/emu_window_sdl3_vk.h
++++ b/src/yuzu_cmd/emu_window/emu_window_sdl3_vk.h
+@@ -7,6 +7,7 @@
+ #pragma once
+ 
+ #include <memory>
++#include <thread>
+ 
+ #include "common/frontend/emu_window.h"
+ #include "yuzu_cmd/emu_window/emu_window_sdl3.h"
+@@ -22,8 +23,11 @@ class InputSubsystem;
+ class EmuWindow_SDL3_VK final : public EmuWindow_SDL3 {
+ public:
+     explicit EmuWindow_SDL3_VK(InputCommon::InputSubsystem* input_subsystem_, Core::System& system,
+-                               bool fullscreen);
++                               bool fullscreen, bool headless = false);
+     ~EmuWindow_SDL3_VK() override;
+ 
+     std::unique_ptr<Core::Frontend::GraphicsContext> CreateSharedContext() const override;
++
++private:
++    std::jthread control_thread;
+ };
+diff --git a/src/yuzu_cmd/yuzu.cpp b/src/yuzu_cmd/yuzu.cpp
+index 8067151..128e43a 100644
+--- a/src/yuzu_cmd/yuzu.cpp
++++ b/src/yuzu_cmd/yuzu.cpp
+@@ -4,11 +4,16 @@
+ // SPDX-FileCopyrightText: 2014 Citra Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include <chrono>
++#include <cstdlib>
++#include <fstream>
+ #include <iostream>
+ #include <memory>
+ #include <mutex>
+ #include <regex>
+ #include <string>
++#include <thread>
++#include <vector>
+ #include "common/settings_enums.h"
+ #include "core/launch_params.h"
+ #ifdef __EMSCRIPTEN__
+@@ -24,6 +29,7 @@
+ #include "common/settings.h"
+ #include "common/string_util.h"
+ #include "core/core.h"
++#include "core/perf_stats.h"
+ #include "core/core_timing.h"
+ #include "core/cpu_manager.h"
+ #include "core/crypto/key_manager.h"
+@@ -161,6 +167,7 @@ struct SdlState {
+     Core::System system{};
+     InputCommon::InputSubsystem input_subsystem{};
+     std::unique_ptr<EmuWindow_SDL3> emu_window;
++    std::jthread capture_thread;
+ };
+ 
+ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
+@@ -220,7 +227,9 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
+         break;
+ #endif
+     case Settings::RendererBackend::Vulkan:
+-        state->emu_window = std::make_unique<EmuWindow_SDL3_VK>(&state->input_subsystem, state->system, lp.fullscreen);
++        state->emu_window = std::make_unique<EmuWindow_SDL3_VK>(&state->input_subsystem,
++                                                                 state->system, lp.fullscreen,
++                                                                 lp.headless);
+         break;
+     case Settings::RendererBackend::Null:
+         state->emu_window = std::make_unique<EmuWindow_SDL3_Null>(&state->input_subsystem, state->system, lp.fullscreen);
+@@ -323,6 +332,49 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
+     void(state->system.Run());
+     if (state->system.DebuggerEnabled())
+         state->system.InitializeDebugger();
++
++    if (const char* capture_path = std::getenv("SWITCH_LAB_CAPTURE")) {
++        const int interval = std::max(1, std::atoi(std::getenv("SWITCH_LAB_CAPTURE_INTERVAL") ?: "3"));
++        state->capture_thread = std::jthread(
++            [state, path = std::string(capture_path), interval](std::stop_token token) {
++                while (!token.stop_requested()) {
++                    for (int i = 0; i < interval && !token.stop_requested(); ++i) {
++                        std::this_thread::sleep_for(std::chrono::seconds(1));
++                    }
++                    if (token.stop_requested() || !state->system.IsPoweredOn()) {
++                        continue;
++                    }
++                    if (state->system.Renderer().IsScreenshotPending()) {
++                        continue;
++                    }
++                    const auto stats = state->system.GetAndResetPerfStats();
++                    LOG_INFO(Frontend, "HeadlessPerf fps={:.1f} speed={:.1f}",
++                             stats.average_game_fps, stats.emulation_speed * 100.0);
++                    const auto layout = state->emu_window->GetFramebufferLayout();
++                    auto bits = std::make_shared<std::vector<u8>>(
++                        static_cast<size_t>(layout.width) * layout.height * 4);
++                    state->system.Renderer().RequestScreenshot(
++                        bits->data(),
++                        [bits, path, w = layout.width, h = layout.height](bool) {
++                            std::ofstream out(path, std::ios::binary | std::ios::trunc);
++                            if (!out) {
++                                LOG_ERROR(Frontend, "Failed to open capture file {}", path);
++                                return;
++                            }
++                            out << "P6\n" << w << " " << h << "\n255\n";
++                            for (size_t i = 0; i + 3 < bits->size(); i += 4) {
++                                const char rgb[3] = {static_cast<char>((*bits)[i + 2]),
++                                                     static_cast<char>((*bits)[i + 1]),
++                                                     static_cast<char>((*bits)[i + 0])};
++                                out.write(rgb, 3);
++                            }
++                            LOG_INFO(Frontend, "Captured frame to {}", path);
++                        },
++                        layout);
++                }
++            });
++    }
++
+     return SDL_APP_CONTINUE;
+ }
+ extern "C" SDL_AppResult SDL_AppIterate(void *appstate) {
