@@ -1,0 +1,24 @@
+# Dados locais / segredos / jogos — NUNCA commitar
+home/
+logs/
+state/
+shots/
+games/*.nro
+games/*.nsp
+games/*.nsz
+games/*.xci
+*.nsp
+*.nsz
+*.xci
+*.nro
+*.keys
+prod.keys
+title.keys*
+*.ini
+*.mp4
+*.log
+
+# Builds/temporários
+build/
+__pycache__/
+*.pyc
