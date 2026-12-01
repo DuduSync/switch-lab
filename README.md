@@ -25,11 +25,12 @@ captura PPM não atômica.
 | Versão | RSS | PSS | Threads | CPU | FPS | p99 |
 |---|---|---|---|---|---|---|
 | 0.5 | ~1,9 GB | ~1,3 GB | 42 | ~127% | 60,0 | não medido |
-| **0.6** | 3,37 GB¹ | 2,30 GB¹ | 43 | ~139% | 59,8–60,1 | 17,5–19,2 ms |
+| **0.6 (cache frio)** | 3,37 GB | 2,30 GB | 43 | ~139% | 59,8–60,1 | 17,5–19,2 ms |
+| **0.6 (cache quente)** | **0,94 GB** | **0,79 GB** | 43 | ~101% | 58–60 | 20,5 ms¹ |
 
-¹ primeira execução, cache de shader frio; a comparação com a 0.5 (cache quente)
-ainda precisa de um run 0.6 aquecido. O foco da 0.6 é estabilidade/telemetria/input,
-não redução de memória. Detalhes em `PERFORMANCE.md`.
+¹ melhor janela de 5 s após o warm-up; o run aquecido teve spikes ocasionais de shader/captura (max 60–490 ms). O pico de RSS na primeira execução (`VmHWM`) foi 4,66 GB e caiu para 0,94 GB depois que o cache de shader assentou.
+
+**Com cache quente, a 0.6 usa ~50% menos RSS e ~40% menos PSS que a 0.5**, mantendo 60 FPS.
 
 ## Build reproduzível
 

@@ -18,28 +18,31 @@
 
 ## Resultado 0.6
 
-Celeste, execução contínua de 68 s (cache de shader frio, sistema ocioso):
+Celeste, execução contínua, sistema ocioso:
 
-| Métrica | 0.5 | 0.6 |
-|---|---|---|
-| FPS médio (Eden) | 60,0 | 60,1 |
-| FPS frame-time | — | 59,8 |
-| p50 frame | — | 16,66 ms |
-| p95 frame | — | 17,2–17,6 ms |
-| p99 frame | — | 17,5–19,2 ms |
-| max frame | — | 59–65 ms (1 stall de captura/5 s) |
-| RSS | ~1,9 GB | 3,37 GB (cache frio) |
-| PSS | ~1,3 GB | 2,30 GB (cache frio) |
-| Threads | 42 | 43 |
-| CPU | ~127% | ~139% |
+| Métrica | 0.5 | 0.6 (cache frio) | 0.6 (cache quente) |
+|---|---|---|---|
+| FPS médio (Eden) | 60,0 | 60,1 | 60,1 |
+| FPS frame-time | — | 59,8 | 58–60 |
+| p50 frame | — | 16,66 ms | 16,67 ms |
+| p95 frame | — | 17,2–17,6 ms | 18,1–26,7 ms |
+| p99 frame | — | 17,5–19,2 ms | 20,5–46,9 ms |
+| max frame | — | 59–65 ms | 59–490 ms |
+| RSS | ~1,9 GB | 3,37 GB | **0,94 GB** |
+| PSS | ~1,3 GB | 2,30 GB | **0,79 GB** |
+| Threads | 42 | 43 | 43 |
+| CPU | ~127% | ~139% | ~101% |
+
+O primeiro run compila shaders e chega a `VmHWM` 4,66 GB; depois do cache quente o
+RSS cai para 0,94 GB. O run aquecido teve spikes ocasionais (shader/captura), por isso
+o p99 varia; a melhor janela de 5 s ficou em 20,5 ms.
 
 NRO `sdl2-simple` (18 s, mesmo binário): 59,4 FPS, RSS 1,94 GB, PSS 1,91 GB,
 p99 inicial 32 ms (inclui aquecimento), `SIGTERM` limpo.
 
-> A memória da 0.6 foi medida em **primeira execução**, com cache de shader vazio.
-> A 0.5 foi medida depois de >90 s e cache aquecido. A comparação de RSS/PSS entre
-> as duas ainda precisa de um run 0.6 com cache quente; não trate 3,37 GB como
-> regressão definitiva.
+> A comparação de memória com a 0.5 é válida no cenário **aquecido**: ~50% menos RSS
+> e ~40% menos PSS. No primeiro boot, o custo temporário de compilação de shader
+> domina (3,37 GB) e não deve ser lido como vazamento.
 
 ## Interpretação
 

@@ -16,12 +16,12 @@
   `lab_record` (timelapse) e logs sem ANSI.
 - Build reproduzível documentado (`scripts/build-termux.sh`, patch M1).
 
-### Resultado medido (Celeste, 68 s, cache frio)
+### Resultado medido (Celeste)
 
-- 59,8–60,1 FPS; p50 16,66 ms; p95 17,2–17,6 ms; p99 17,5–19,2 ms.
-- `max` 59–65 ms uma vez a cada 5 s (captura PPM síncrona).
+- Cache quente: 58–60 FPS; p50 16,67 ms; p99 20,5 ms na melhor janela; RSS **0,94 GB**; PSS **0,79 GB**; CPU ~101%.
+- Cache frio (primeiro boot): 59,8–60,1 FPS; p99 17,5–19,2 ms; RSS 3,37 GB; PSS 2,30 GB (compilação de shader; `VmHWM` 4,66 GB).
+- `max` 59–65 ms por captura a cada 5 s; spikes ocasionais de shader no run aquecido.
 - Shutdown `exit_code=0`, `state deletado` em ~0,9 s.
-- RSS 3,37 GB / PSS 2,30 GB na primeira execução; comparação aquecida pendente.
 - NRO `sdl2-simple`: 59,4 FPS, RSS 1,94 GB, PSS 1,91 GB, stop limpo.
 
 ## 0.5.0

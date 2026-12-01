@@ -1,8 +1,8 @@
 switch-lab 0.6.0
 date: 2026-12-01
 mode: headless Turnip + bionic (M1 estabilidade/telemetria)
-bench Celeste: 59.8-60.1 fps; p50 16.66 ms; p99 17.5-19.2 ms; max ~60 ms (captura 5 s)
-mem Celeste (cache frio): RSS 3.37 GB; PSS 2.30 GB; 43 threads; CPU ~139%
+bench Celeste warm: 58-60 fps; p50 16.67 ms; p99 20.5 ms (melhor janela); RSS 0.94 GB; PSS 0.79 GB; CPU ~101%
+bench Celeste cold: 59.8-60.1 fps; p99 17.5-19.2 ms; RSS 3.37 GB; PSS 2.30 GB (VmHWM 4.66 GB)
 bench NRO sdl2-simple: 59.4 fps; RSS 1.94 GB; PSS 1.91 GB; p99 inicial 32 ms
 shutdown: exit 0; state deletado em ~0.9 s; sem FORTIFY/assert
 audio: nulo (sink Null); video: timelapse (nao 60 FPS)
