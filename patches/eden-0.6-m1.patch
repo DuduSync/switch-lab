@@ -1,0 +1,898 @@
+diff --git a/src/common/CMakeLists.txt b/src/common/CMakeLists.txt
+index 3b570c9..6e54bf7 100644
+--- a/src/common/CMakeLists.txt
++++ b/src/common/CMakeLists.txt
+@@ -163,7 +163,11 @@ add_library(
+ 
+ add_library(zbic_compression STATIC zbic_compression.cpp zbic_compression.h)
+ target_link_libraries(zbic_compression PRIVATE zbic::zbic)
++# zstd.c é incluído dentro de um .cpp; sem __ANDROID__ ele define _GNU_SOURCE
++# e chama qsort_r, que a bionic não tem. O -D precisa vir depois do -U global,
++# por isso é compile option (não definition). O resto do Eden segue -U__ANDROID__.
+ target_compile_options(zbic_compression PRIVATE
++    "-D__ANDROID__"
+     "$<$<CXX_COMPILER_ID:Clang,GNU>:-Wno-unused-function;-Wno-missing-declarations;-Wno-shadow>")
+ 
+ target_link_libraries(common PUBLIC zbic_compression)
+diff --git a/src/common/host_memory.cpp b/src/common/host_memory.cpp
+index 75a9da8..e473925 100644
+--- a/src/common/host_memory.cpp
++++ b/src/common/host_memory.cpp
+@@ -60,7 +60,7 @@
+ #include "common/host_memory.h"
+ #include "common/logging.h"
+ 
+-#if defined(__ANDROID__) && __ANDROID_API__ < 30
++#if !defined(__ANDROID__) || (defined(__ANDROID__) && __ANDROID_API__ < 30)
+ #include <sys/syscall.h>
+ #ifndef MFD_CLOEXEC
+ #define MFD_CLOEXEC 0x0001U
+@@ -767,7 +767,15 @@ void HostMemory::Unmap(size_t virtual_offset, size_t length, bool separate_heap)
+ #if !(defined(__OPENORBIS__) || defined(__managarm__))
+     ASSERT(virtual_offset % PageAlignment == 0);
+     ASSERT(length % PageAlignment == 0);
+-    ASSERT(virtual_offset + length <= virtual_size);
++    if (virtual_offset + length > virtual_size) {
++        LOG_CRITICAL(HW_Memory,
++                     "Out-of-range unmap: offset={:X} length={:X} virtual_size={:X}",
++                     virtual_offset, length, virtual_size);
++        if (virtual_offset >= virtual_size) {
++            return;
++        }
++        length = virtual_size - virtual_offset;
++    }
+     if (length == 0 || !virtual_base || !impl) {
+         return;
+     }
+diff --git a/src/core/debugger/debugger.cpp b/src/core/debugger/debugger.cpp
+index 7c887ad..d319dc9 100644
+--- a/src/core/debugger/debugger.cpp
++++ b/src/core/debugger/debugger.cpp
+@@ -10,9 +10,7 @@
+ 
+ #include <boost/asio.hpp>
+ #include <boost/version.hpp>
+-#if BOOST_VERSION > 108400 && (!defined(_WINDOWS) && !defined(__ANDROID__)) || defined(YUZU_BOOST_v1)
+ #define USE_BOOST_v1
+-#endif
+ #ifdef USE_BOOST_v1
+ #include <boost/process/v1/async_pipe.hpp>
+ #else
+diff --git a/src/core/launch_params.cpp b/src/core/launch_params.cpp
+index 0dd0f55..8f89e06 100644
+--- a/src/core/launch_params.cpp
++++ b/src/core/launch_params.cpp
+@@ -29,6 +29,7 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
+         {"debug", no_argument, 0, 'd'},
+         {"config", required_argument, 0, 'c'},
+         {"fullscreen", no_argument, 0, 'f'},
++        {"headless", no_argument, 0, 'H'},
+         {"help", no_argument, 0, 'h'},
+         {"game", required_argument, 0, 'g'},
+         {"multiplayer", required_argument, 0, 'm'},
+@@ -44,7 +45,7 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
+     };
+ 
+     while (optind < argc) {
+-        if (int arg = getopt_long(argc, argv, "dc:fhg:m:p:u:vinsx", long_options, &option_index); arg != -1) {
++        if (int arg = getopt_long(argc, argv, "dc:fHhg:m:p:u:vinsx", long_options, &option_index); arg != -1) {
+             switch (char(arg)) {
+             case 'd':
+                 p.override_gdb_port = uint16_t(atoi(optarg));
+@@ -56,6 +57,10 @@ LaunchParams ParseLaunchParams(Core::System& system, int argc, char *argv[], wch
+                 p.fullscreen = true;
+                 LOG_INFO(Frontend, "Starting in fullscreen mode...");
+                 break;
++            case 'H':
++                p.headless = true;
++                LOG_INFO(Frontend, "Starting in headless mode...");
++                break;
+             case 'h':
+                 p.print_help = true;
+                 break;
+@@ -190,6 +195,7 @@ void ApplyLaunchParams(LaunchParams const& lp) noexcept {
+             " [options] <filename>\n"
+             "-c, --config          Load the specified configuration file\n"
+             "-f, --fullscreen      Start in fullscreen mode\n"
++            "-H, --headless        Headless Vulkan (no visible window)\n"
+             "-g, --game            File path of the game to load\n"
+             "-h, --help            Display this help and exit\n"
+             "-m, --multiplayer=nick:password@address:port"
+diff --git a/src/core/launch_params.h b/src/core/launch_params.h
+index 4da30fc..b6e489f 100644
+--- a/src/core/launch_params.h
++++ b/src/core/launch_params.h
+@@ -26,6 +26,7 @@ struct LaunchParams {
+     u16 port = Network::DefaultRoomPort;
+     bool use_multiplayer = false;
+     bool fullscreen = false;
++    bool headless = false;
+     bool force_null_render = false;
+     bool force_single_core = false;
+     // print
+diff --git a/src/video_core/CMakeLists.txt b/src/video_core/CMakeLists.txt
+index 27e4181..002b2eb 100644
+--- a/src/video_core/CMakeLists.txt
++++ b/src/video_core/CMakeLists.txt
+@@ -114,6 +114,8 @@ add_library(video_core STATIC
+     rasterizer_interface.h
+     renderer_base.cpp
+     renderer_base.h
++    headless_telemetry.cpp
++    headless_telemetry.h
+ 
+     # Null
+     renderer_null/null_rasterizer.cpp
+diff --git a/src/video_core/headless_telemetry.cpp b/src/video_core/headless_telemetry.cpp
+new file mode 100644
+index 0000000..257e9a6
+--- /dev/null
++++ b/src/video_core/headless_telemetry.cpp
+@@ -0,0 +1,74 @@
++// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++#include <algorithm>
++#include <chrono>
++#include <mutex>
++#include <vector>
++
++#include "video_core/headless_telemetry.h"
++
++namespace {
++
++std::mutex g_mutex;
++std::vector<double> g_deltas;
++std::chrono::steady_clock::time_point g_last{};
++bool g_has_last{false};
++
++double Percentile(const std::vector<double>& sorted, double p) {
++    if (sorted.empty()) {
++        return 0.0;
++    }
++    const double index = p * static_cast<double>(sorted.size() - 1);
++    const auto low = static_cast<std::size_t>(index);
++    const auto high = std::min(low + 1, sorted.size() - 1);
++    const double frac = index - static_cast<double>(low);
++    return sorted[low] * (1.0 - frac) + sorted[high] * frac;
++}
++
++} // Anonymous namespace
++
++namespace VideoCore::HeadlessTelemetry {
++
++void RecordFrame() {
++    const auto now = std::chrono::steady_clock::now();
++    std::scoped_lock lock{g_mutex};
++    if (g_has_last) {
++        const double ms = std::chrono::duration<double, std::milli>(now - g_last).count();
++        if (ms > 0.0 && ms < 5000.0) {
++            g_deltas.push_back(ms);
++        }
++    }
++    g_last = now;
++    g_has_last = true;
++}
++
++FrameStats TakeFrameStats() {
++    std::vector<double> deltas;
++    {
++        std::scoped_lock lock{g_mutex};
++        deltas.swap(g_deltas);
++    }
++
++    FrameStats stats{};
++    stats.frames = deltas.size();
++    if (deltas.empty()) {
++        return stats;
++    }
++
++    std::sort(deltas.begin(), deltas.end());
++    double sum = 0.0;
++    for (const double delta : deltas) {
++        sum += delta;
++    }
++    stats.avg_ms = sum / static_cast<double>(deltas.size());
++    stats.window_s = sum / 1000.0;
++    stats.fps = stats.avg_ms > 0.0 ? 1000.0 / stats.avg_ms : 0.0;
++    stats.p50_ms = Percentile(deltas, 0.50);
++    stats.p95_ms = Percentile(deltas, 0.95);
++    stats.p99_ms = Percentile(deltas, 0.99);
++    stats.max_ms = deltas.back();
++    return stats;
++}
++
++} // namespace VideoCore::HeadlessTelemetry
+diff --git a/src/video_core/headless_telemetry.h b/src/video_core/headless_telemetry.h
+new file mode 100644
+index 0000000..ef6bafe
+--- /dev/null
++++ b/src/video_core/headless_telemetry.h
+@@ -0,0 +1,27 @@
++// SPDX-FileCopyrightText: Copyright 2026 Eden Emulator Project
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++#pragma once
++
++#include <cstddef>
++
++namespace VideoCore::HeadlessTelemetry {
++
++/// Called once per composed frame (Vulkan present path).
++void RecordFrame();
++
++struct FrameStats {
++    double fps{0.0};
++    double avg_ms{0.0};
++    double p50_ms{0.0};
++    double p95_ms{0.0};
++    double p99_ms{0.0};
++    double max_ms{0.0};
++    double window_s{0.0};
++    std::size_t frames{0};
++};
++
++/// Returns stats for the frames recorded since the previous call and resets the window.
++FrameStats TakeFrameStats();
++
++} // namespace VideoCore::HeadlessTelemetry
+diff --git a/src/video_core/renderer_base.cpp b/src/video_core/renderer_base.cpp
+index b4ad9f7..5832a61 100644
+--- a/src/video_core/renderer_base.cpp
++++ b/src/video_core/renderer_base.cpp
+@@ -4,6 +4,7 @@
+ // SPDX-FileCopyrightText: 2015 Citra Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include <cstdlib>
+ #include <thread>
+ 
+ #include "common/logging.h"
+@@ -43,6 +44,12 @@ void RendererBase::RequestScreenshot(void* data, std::function<void(bool)> callb
+         return;
+     }
+     auto async_callback{[callback_ = std::move(callback)](bool invert_y) {
++        // No modo headless a captura é síncrona: evita thread destacada viva
++        // durante o shutdown (mutex destruído) e mantém o PPM atômico.
++        if (std::getenv("SWITCH_LAB_CAPTURE") != nullptr) {
++            callback_(invert_y);
++            return;
++        }
+         std::thread t{callback_, invert_y};
+         t.detach();
+     }};
+diff --git a/src/video_core/renderer_vulkan/renderer_vulkan.cpp b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+index 60ca47b..6bf6ae2 100644
+--- a/src/video_core/renderer_vulkan/renderer_vulkan.cpp
++++ b/src/video_core/renderer_vulkan/renderer_vulkan.cpp
+@@ -21,6 +21,7 @@
+ #include "common/frontend/graphics_context.h"
+ #include "video_core/capture.h"
+ #include "video_core/gpu.h"
++#include "video_core/headless_telemetry.h"
+ #include "video_core/present.h"
+ #include "video_core/renderer_vulkan/present/util.h"
+ #ifdef HAS_RESHADE
+@@ -256,6 +257,8 @@ void RendererVulkan::Composite(std::span<const Tegra::FramebufferConfig> framebu
+ 
+     gpu.RendererFrameEndNotify();
+     rasterizer.TickFrame();
++
++    VideoCore::HeadlessTelemetry::RecordFrame();
+ }
+ 
+ void RendererVulkan::Report() const {
+diff --git a/src/video_core/renderer_vulkan/vk_texture_cache.cpp b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
+index 614fd90..95d6822 100644
+--- a/src/video_core/renderer_vulkan/vk_texture_cache.cpp
++++ b/src/video_core/renderer_vulkan/vk_texture_cache.cpp
+@@ -2142,8 +2142,8 @@ bool Image::UploadSwizzledFromBuffer(VkBuffer buffer, VkDeviceSize offset) {
+     const VkImageAspectFlags vk_aspect_mask = aspect_mask;
+     const bool was_initialized = std::exchange(initialized, true);
+     scheduler->Record([linear_buffer, vk_image, vk_aspect_mask, was_initialized,
+-                       copies = std::move(copies)](vk::CommandBuffer cmdbuf) {
+-        CopyBufferToImage(cmdbuf, linear_buffer, vk_image, vk_aspect_mask, was_initialized, copies);
++                       copies_ = std::move(copies)](vk::CommandBuffer cmdbuf) {
++        CopyBufferToImage(cmdbuf, linear_buffer, vk_image, vk_aspect_mask, was_initialized, copies_);
+     });
+     return true;
+ }
+diff --git a/src/video_core/renderer_vulkan/vk_turbo_mode.cpp b/src/video_core/renderer_vulkan/vk_turbo_mode.cpp
+index 095908b..ebe60b0 100644
+--- a/src/video_core/renderer_vulkan/vk_turbo_mode.cpp
++++ b/src/video_core/renderer_vulkan/vk_turbo_mode.cpp
+@@ -4,7 +4,7 @@
+ // SPDX-FileCopyrightText: Copyright 2022 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+-#if defined(__ANDROID__) && defined(ARCHITECTURE_arm64)
++#if 0
+ #include <adrenotools/driver.h>
+ #endif
+ 
+@@ -20,7 +20,7 @@ namespace Vulkan {
+ using namespace Common::Literals;
+ 
+ TurboMode::TurboMode(const vk::Instance& instance, const vk::InstanceDispatch& dld)
+-#ifndef __ANDROID__
++#if 1
+     : m_device{CreateDevice(instance, dld, VK_NULL_HANDLE)}, m_allocator{m_device}
+ #endif
+ {
+@@ -40,7 +40,7 @@ void TurboMode::QueueSubmitted() {
+ }
+ 
+ void TurboMode::Run(std::stop_token stop_token) {
+-#ifndef __ANDROID__
++#if 1
+     auto& dld = m_device.GetLogical();
+ 
+     // Allocate buffer. 2MiB should be sufficient.
+@@ -154,7 +154,7 @@ void TurboMode::Run(std::stop_token stop_token) {
+ #endif
+ 
+     while (!stop_token.stop_requested()) {
+-#ifdef __ANDROID__
++#if 0
+ #ifdef ARCHITECTURE_arm64
+         adrenotools_set_turbo(true);
+ #endif
+@@ -232,7 +232,7 @@ void TurboMode::Run(std::stop_token stop_token) {
+                    std::chrono::milliseconds{100};
+         });
+     }
+-#if defined(__ANDROID__) && defined(ARCHITECTURE_arm64)
++#if 0
+     adrenotools_set_turbo(false);
+ #endif
+ }
+diff --git a/src/video_core/renderer_vulkan/vk_turbo_mode.h b/src/video_core/renderer_vulkan/vk_turbo_mode.h
+index 6f95cf5..488d881 100644
+--- a/src/video_core/renderer_vulkan/vk_turbo_mode.h
++++ b/src/video_core/renderer_vulkan/vk_turbo_mode.h
+@@ -26,7 +26,7 @@ public:
+ private:
+     void Run(std::stop_token stop_token);
+ 
+-#ifndef __ANDROID__
++#if 1
+     Device m_device;
+     MemoryAllocator m_allocator;
+ #endif
+diff --git a/src/video_core/vulkan_common/vma.h b/src/video_core/vulkan_common/vma.h
+index e022b2b..e7edfad 100644
+--- a/src/video_core/vulkan_common/vma.h
++++ b/src/video_core/vulkan_common/vma.h
+@@ -5,17 +5,38 @@
+ 
+ #pragma once
+ 
++#include <cstdlib>
++
+ #include "video_core/vulkan_common/vulkan.h"
+ 
+ #define VMA_STATIC_VULKAN_FUNCTIONS 0
+ #define VMA_DYNAMIC_VULKAN_FUNCTIONS 1
+ 
++// A bionic só declara aligned_alloc a partir da API 28, e o build usa
++// -U__ANDROID__ (dívida da 0.5). VMA chama aligned_alloc; troca por
++// posix_memalign, que existe em todas as APIs.
++#if defined(__BIONIC__)
++namespace VideoCore::Vulkan::Detail {
++inline void* AlignedAllocFallback(size_t alignment, size_t size) {
++    void* pointer = nullptr;
++    if (::posix_memalign(&pointer, alignment, size) != 0) {
++        return nullptr;
++    }
++    return pointer;
++}
++} // namespace VideoCore::Vulkan::Detail
++#define aligned_alloc VideoCore::Vulkan::Detail::AlignedAllocFallback
++#endif
++
+ #ifdef _MSC_VER
+ #pragma warning( push )
+ #pragma warning( disable : 4189 )
+ #endif
+ #include "vk_mem_alloc.h"
+-
+ #ifdef _MSC_VER
+ #pragma warning( pop )
+ #endif
++
++#if defined(__BIONIC__)
++#undef aligned_alloc
++#endif
+diff --git a/src/video_core/vulkan_common/vulkan_device.cpp b/src/video_core/vulkan_common/vulkan_device.cpp
+index 4897232..a68dfcf 100644
+--- a/src/video_core/vulkan_common/vulkan_device.cpp
++++ b/src/video_core/vulkan_common/vulkan_device.cpp
+@@ -31,7 +31,7 @@
+ #include "video_core/vulkan_common/vulkan_wrapper.h"
+ #include "video_core/gpu_logging/gpu_logging.h"
+ 
+-#if defined(__ANDROID__) && defined(ARCHITECTURE_arm64)
++#if 0
+ #include <adrenotools/bcenabler.h>
+ #include <android/api-level.h>
+ #endif
+@@ -317,7 +317,7 @@ VkFormatFeatureFlags GetFormatFeatures(VkFormatProperties properties, FormatType
+     return format_properties;
+ }
+ 
+-#if defined(__ANDROID__) && defined(ARCHITECTURE_arm64)
++#if 0
+ void OverrideBcnFormats(::Common::unordered_map<VkFormat, VkFormatProperties>& format_properties) {
+     // These properties are extracted from Adreno driver 512.687.0
+     constexpr VkFormatFeatureFlags tiling_features{VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+@@ -538,7 +538,7 @@ Device::Device(VkInstance instance_, vk::PhysicalDevice physical_, VkSurfaceKHR
+                                features.workgroup_memory_explicit_layout,
+                                VK_KHR_WORKGROUP_MEMORY_EXPLICIT_LAYOUT_EXTENSION_NAME);
+ 
+-#if defined(__ANDROID__) && defined(ARCHITECTURE_arm64)
++#if 0
+         // BCn patching only safe on Android 9+ (API 28+). Older versions crash on driver load.
+         const auto major = (properties.properties.driverVersion >> 24) << 2;
+         const auto minor = (properties.properties.driverVersion >> 12) & 0xFFFU;
+diff --git a/src/video_core/vulkan_common/vulkan_instance.cpp b/src/video_core/vulkan_common/vulkan_instance.cpp
+index e1d83e8..7a27115 100644
+--- a/src/video_core/vulkan_common/vulkan_instance.cpp
++++ b/src/video_core/vulkan_common/vulkan_instance.cpp
+@@ -42,6 +42,8 @@ namespace {
+     extensions.reserve(6);
+     switch (window_type) {
+     case Core::Frontend::WindowSystemType::Headless:
++        extensions.push_back(VK_KHR_SURFACE_EXTENSION_NAME);
++        extensions.push_back(VK_EXT_HEADLESS_SURFACE_EXTENSION_NAME);
+         break;
+ #ifdef _WIN32
+     case Core::Frontend::WindowSystemType::Windows:
+diff --git a/src/video_core/vulkan_common/vulkan_surface.cpp b/src/video_core/vulkan_common/vulkan_surface.cpp
+index c599238..7b44578 100644
+--- a/src/video_core/vulkan_common/vulkan_surface.cpp
++++ b/src/video_core/vulkan_common/vulkan_surface.cpp
+@@ -17,6 +17,23 @@ vk::SurfaceKHR CreateSurface(
+     [[maybe_unused]] const vk::InstanceDispatch& dld = instance.Dispatch();
+     VkSurfaceKHR unsafe_surface = VkSurfaceKHR{};
+ 
++    if (window_info.type == Core::Frontend::WindowSystemType::Headless) {
++        const VkHeadlessSurfaceCreateInfoEXT headless_ci{
++            .sType = VK_STRUCTURE_TYPE_HEADLESS_SURFACE_CREATE_INFO_EXT,
++            .pNext = nullptr,
++            .flags = 0,
++        };
++        const auto vkCreateHeadlessSurfaceEXT =
++            reinterpret_cast<PFN_vkCreateHeadlessSurfaceEXT>(
++                dld.vkGetInstanceProcAddr(*instance, "vkCreateHeadlessSurfaceEXT"));
++        if (!vkCreateHeadlessSurfaceEXT ||
++            vkCreateHeadlessSurfaceEXT(*instance, &headless_ci, nullptr, &unsafe_surface) !=
++                VK_SUCCESS) {
++            LOG_ERROR(Render_Vulkan, "Failed to initialize headless Vulkan surface");
++            throw vk::Exception(VK_ERROR_INITIALIZATION_FAILED);
++        }
++    }
++
+ #ifdef _WIN32
+     if (window_info.type == Core::Frontend::WindowSystemType::Windows) {
+         const HWND hWnd = static_cast<HWND>(window_info.render_surface);
+diff --git a/src/yuzu_cmd/emu_window/emu_window_sdl3_vk.cpp b/src/yuzu_cmd/emu_window/emu_window_sdl3_vk.cpp
+index e2fe8bb..92d5333 100644
+--- a/src/yuzu_cmd/emu_window/emu_window_sdl3_vk.cpp
++++ b/src/yuzu_cmd/emu_window/emu_window_sdl3_vk.cpp
+@@ -4,8 +4,15 @@
+ // SPDX-FileCopyrightText: Copyright 2018 yuzu Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include <algorithm>
++#include <chrono>
+ #include <cstdlib>
+ #include <cstdint>
++#include <fcntl.h>
++#include <sstream>
++#include <thread>
++#include <unistd.h>
++#include <sys/stat.h>
+ #include <memory>
+ #include <string>
+ 
+@@ -13,6 +20,8 @@
+ 
+ #include "common/logging.h"
+ #include "common/scm_rev.h"
++#include "input_common/drivers/virtual_gamepad.h"
++#include "input_common/main.h"
+ #include "video_core/renderer_vulkan/renderer_vulkan.h"
+ #include "yuzu_cmd/emu_window/emu_window_sdl3_vk.h"
+ 
+@@ -20,16 +29,166 @@
+ #include <SDL3/SDL_properties.h>
+ 
+ EmuWindow_SDL3_VK::EmuWindow_SDL3_VK(InputCommon::InputSubsystem* input_subsystem_,
+-                                     Core::System& system_, bool fullscreen)
++                                     Core::System& system_, bool fullscreen, bool headless)
+     : EmuWindow_SDL3{input_subsystem_, system_} {
+-    const std::string window_title = std::format("Eden {} | {}-{} (Vulkan)",
++    const std::string window_title = std::format("Eden {} | {}-{} (Vulkan{})",
+                                                  std::string_view{Common::g_build_name},
+                                                  std::string_view{Common::g_scm_branch},
+-                                                 std::string_view{Common::g_scm_desc});
+-    render_window =
+-        SDL_CreateWindow(window_title.c_str(), Layout::ScreenUndocked::Width,
+-                         Layout::ScreenUndocked::Height,
+-                         SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
++                                                 std::string_view{Common::g_scm_desc},
++                                                 headless ? " Headless" : "");
++    const SDL_WindowFlags window_flags =
++        headless ? SDL_WINDOW_HIDDEN : (SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
++    render_window = SDL_CreateWindow(window_title.c_str(), Layout::ScreenUndocked::Width,
++                                     Layout::ScreenUndocked::Height, window_flags);
++
++    if (headless) {
++        window_info.type = Core::Frontend::WindowSystemType::Headless;
++        window_info.display_connection = nullptr;
++        window_info.render_surface = nullptr;
++        OnResize();
++        OnMinimalClientAreaChangeRequest(GetActiveConfig().min_client_area_size);
++        SDL_PumpEvents();
++        LOG_INFO(Frontend, "Eden Version: {} | {}-{} (Vulkan Headless)",
++                 std::string_view{Common::g_build_name}, std::string_view{Common::g_scm_branch},
++                 std::string_view{Common::g_scm_desc});
++
++        if (const char* control_path = std::getenv("SWITCH_LAB_CONTROL")) {
++            control_thread = std::jthread(
++                [this, path = std::string(control_path)](std::stop_token token) {
++                    ::mkfifo(path.c_str(), 0600);
++                    const int fd = ::open(path.c_str(), O_RDWR | O_NONBLOCK);
++                    if (fd < 0) {
++                        LOG_ERROR(Frontend, "Failed to open headless control FIFO {}", path);
++                        return;
++                    }
++
++                    auto* pad = input_subsystem ? input_subsystem->GetVirtualGamepad() : nullptr;
++                    if (!pad) {
++                        LOG_WARNING(Frontend, "Headless virtual gamepad unavailable");
++                    }
++
++                    auto map_button = [](const std::string& name,
++                                         InputCommon::VirtualGamepad::VirtualButton& out) {
++                        using VB = InputCommon::VirtualGamepad::VirtualButton;
++                        if (name == "a") out = VB::ButtonA;
++                        else if (name == "b") out = VB::ButtonB;
++                        else if (name == "x") out = VB::ButtonX;
++                        else if (name == "y") out = VB::ButtonY;
++                        else if (name == "l") out = VB::TriggerL;
++                        else if (name == "r") out = VB::TriggerR;
++                        else if (name == "zl") out = VB::TriggerZL;
++                        else if (name == "zr") out = VB::TriggerZR;
++                        else if (name == "plus") out = VB::ButtonPlus;
++                        else if (name == "minus") out = VB::ButtonMinus;
++                        else if (name == "left") out = VB::ButtonLeft;
++                        else if (name == "up") out = VB::ButtonUp;
++                        else if (name == "right") out = VB::ButtonRight;
++                        else if (name == "down") out = VB::ButtonDown;
++                        else if (name == "sl") out = VB::ButtonSL;
++                        else if (name == "sr") out = VB::ButtonSR;
++                        else if (name == "home") out = VB::ButtonHome;
++                        else if (name == "capture") out = VB::ButtonCapture;
++                        else if (name == "stickl") out = VB::StickL;
++                        else if (name == "stickr") out = VB::StickR;
++                        else return false;
++                        return true;
++                    };
++
++                    float lx = 0.0f, ly = 0.0f, rx = 0.0f, ry = 0.0f;
++                    auto apply_axis = [&](const std::string& axis, float value) {
++                        using VS = InputCommon::VirtualGamepad::VirtualStick;
++                        value = std::clamp(value, -1.0f, 1.0f);
++                        if (axis == "lx") lx = value;
++                        else if (axis == "ly") ly = value;
++                        else if (axis == "rx") rx = value;
++                        else if (axis == "ry") ry = value;
++                        else return;
++                        if (!pad) {
++                            return;
++                        }
++                        pad->SetStickPosition(0, VS::Left, lx, ly);
++                        pad->SetStickPosition(0, VS::Right, rx, ry);
++                    };
++
++                    std::string pending;
++                    char buf[512];
++                    while (!token.stop_requested()) {
++                        const ssize_t got = ::read(fd, buf, sizeof(buf));
++                        if (got <= 0) {
++                            std::this_thread::sleep_for(std::chrono::milliseconds(20));
++                            continue;
++                        }
++                        pending.append(buf, static_cast<size_t>(got));
++                        size_t newline;
++                        while ((newline = pending.find('\n')) != std::string::npos) {
++                            std::istringstream line{pending.substr(0, newline)};
++                            pending.erase(0, newline + 1);
++                            std::string command;
++                            line >> command;
++                            if (command == "key") {
++                                std::string name, action;
++                                line >> name >> action;
++                                if (name.empty()) {
++                                    continue;
++                                }
++                                const SDL_Keycode key = SDL_GetKeyFromName(name.c_str());
++                                if (key == SDLK_UNKNOWN) {
++                                    LOG_WARNING(Frontend, "Unknown headless key {}", name);
++                                    continue;
++                                }
++                                SDL_Event event{};
++                                event.type = action == "up" ? SDL_EVENT_KEY_UP : SDL_EVENT_KEY_DOWN;
++                                event.key.key = key;
++                                event.key.scancode = SDL_GetScancodeFromKey(key, nullptr);
++                                event.key.down = action != "up";
++                                event.key.repeat = false;
++                                SDL_PushEvent(&event);
++                                if (action == "tap") {
++                                    std::this_thread::sleep_for(std::chrono::milliseconds(60));
++                                    event.type = SDL_EVENT_KEY_UP;
++                                    event.key.down = false;
++                                    SDL_PushEvent(&event);
++                                }
++                            } else if (command == "pad") {
++                                std::string sub;
++                                line >> sub;
++                                if (sub == "button") {
++                                    std::string name, action;
++                                    line >> name >> action;
++                                    InputCommon::VirtualGamepad::VirtualButton button{};
++                                    if (!map_button(name, button) || !pad) {
++                                        LOG_WARNING(Frontend, "Unknown headless pad button {}", name);
++                                        continue;
++                                    }
++                                    if (action == "up") {
++                                        pad->SetButtonState(0, button, false);
++                                    } else {
++                                        pad->SetButtonState(0, button, true);
++                                        if (action == "tap" || action.empty()) {
++                                            std::this_thread::sleep_for(
++                                                std::chrono::milliseconds(60));
++                                            pad->SetButtonState(0, button, false);
++                                        }
++                                    }
++                                } else if (sub == "axis") {
++                                    std::string axis;
++                                    float value = 0.0f;
++                                    line >> axis >> value;
++                                    apply_axis(axis, value);
++                                } else if (sub == "reset") {
++                                    lx = ly = rx = ry = 0.0f;
++                                    if (pad) {
++                                        pad->ResetControllers();
++                                    }
++                                }
++                            }
++                        }
++                    }
++                    ::close(fd);
++                });
++        }
++        return;
++    }
+ 
+     const SDL_PropertiesID window_props = SDL_GetWindowProperties(render_window);
+ 
+@@ -94,6 +253,13 @@ EmuWindow_SDL3_VK::EmuWindow_SDL3_VK(InputCommon::InputSubsystem* input_subsyste
+ 
+ EmuWindow_SDL3_VK::~EmuWindow_SDL3_VK() = default;
+ 
++void EmuWindow_SDL3_VK::StopControlThread() {
++    if (control_thread.joinable()) {
++        control_thread.request_stop();
++        control_thread.join();
++    }
++}
++
+ std::unique_ptr<Core::Frontend::GraphicsContext> EmuWindow_SDL3_VK::CreateSharedContext() const {
+     return std::make_unique<DummyContext>();
+ }
+diff --git a/src/yuzu_cmd/emu_window/emu_window_sdl3_vk.h b/src/yuzu_cmd/emu_window/emu_window_sdl3_vk.h
+index 909eaa8..d9e0f6d 100644
+--- a/src/yuzu_cmd/emu_window/emu_window_sdl3_vk.h
++++ b/src/yuzu_cmd/emu_window/emu_window_sdl3_vk.h
+@@ -7,6 +7,7 @@
+ #pragma once
+ 
+ #include <memory>
++#include <thread>
+ 
+ #include "common/frontend/emu_window.h"
+ #include "yuzu_cmd/emu_window/emu_window_sdl3.h"
+@@ -22,8 +23,14 @@ class InputSubsystem;
+ class EmuWindow_SDL3_VK final : public EmuWindow_SDL3 {
+ public:
+     explicit EmuWindow_SDL3_VK(InputCommon::InputSubsystem* input_subsystem_, Core::System& system,
+-                               bool fullscreen);
++                               bool fullscreen, bool headless = false);
+     ~EmuWindow_SDL3_VK() override;
+ 
+     std::unique_ptr<Core::Frontend::GraphicsContext> CreateSharedContext() const override;
++
++    /// Stops the headless control FIFO thread before the emulator core is torn down.
++    void StopControlThread();
++
++private:
++    std::jthread control_thread;
+ };
+diff --git a/src/yuzu_cmd/yuzu.cpp b/src/yuzu_cmd/yuzu.cpp
+index 8067151..12da66c 100644
+--- a/src/yuzu_cmd/yuzu.cpp
++++ b/src/yuzu_cmd/yuzu.cpp
+@@ -4,11 +4,17 @@
+ // SPDX-FileCopyrightText: 2014 Citra Emulator Project
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
++#include <chrono>
++#include <cstdio>
++#include <cstdlib>
++#include <fstream>
+ #include <iostream>
+ #include <memory>
+ #include <mutex>
+ #include <regex>
+ #include <string>
++#include <thread>
++#include <vector>
+ #include "common/settings_enums.h"
+ #include "core/launch_params.h"
+ #ifdef __EMSCRIPTEN__
+@@ -24,6 +30,7 @@
+ #include "common/settings.h"
+ #include "common/string_util.h"
+ #include "core/core.h"
++#include "core/perf_stats.h"
+ #include "core/core_timing.h"
+ #include "core/cpu_manager.h"
+ #include "core/crypto/key_manager.h"
+@@ -37,6 +44,7 @@
+ #include "network/network.h"
+ #include "sdl_config.h"
+ #include "video_core/gpu.h"
++#include "video_core/headless_telemetry.h"
+ #include "video_core/rasterizer_interface.h"
+ #include "video_core/renderer_base.h"
+ #include "yuzu_cmd/emu_window/emu_window_sdl3.h"
+@@ -161,6 +169,8 @@ struct SdlState {
+     Core::System system{};
+     InputCommon::InputSubsystem input_subsystem{};
+     std::unique_ptr<EmuWindow_SDL3> emu_window;
++    EmuWindow_SDL3_VK* vk_window{};
++    std::jthread capture_thread;
+ };
+ 
+ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
+@@ -175,6 +185,10 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
+ #endif
+ 
+     Common::Log::Initialize();
++    // stdout/stderr sem buffer: o MCP lê o log em tempo real (FPS/p99) e o
++    // shutdown não perde as últimas linhas.
++    std::setvbuf(stdout, nullptr, _IONBF, 0);
++    std::setvbuf(stderr, nullptr, _IONBF, 0);
+     Common::Log::SetColorConsoleBackendEnabled(true);
+     Common::Log::Start();
+ 
+@@ -219,9 +233,13 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
+         state->emu_window = std::make_unique<EmuWindow_SDL3_GL>(&state->input_subsystem, state->system, lp.fullscreen);
+         break;
+ #endif
+-    case Settings::RendererBackend::Vulkan:
+-        state->emu_window = std::make_unique<EmuWindow_SDL3_VK>(&state->input_subsystem, state->system, lp.fullscreen);
++    case Settings::RendererBackend::Vulkan: {
++        auto window = std::make_unique<EmuWindow_SDL3_VK>(&state->input_subsystem, state->system,
++                                                          lp.fullscreen, lp.headless);
++        state->vk_window = window.get();
++        state->emu_window = std::move(window);
+         break;
++    }
+     case Settings::RendererBackend::Null:
+         state->emu_window = std::make_unique<EmuWindow_SDL3_Null>(&state->input_subsystem, state->system, lp.fullscreen);
+         break;
+@@ -323,6 +341,72 @@ extern "C" SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv) {
+     void(state->system.Run());
+     if (state->system.DebuggerEnabled())
+         state->system.InitializeDebugger();
++
++    if (const char* capture_path = std::getenv("SWITCH_LAB_CAPTURE")) {
++        const int interval = std::max(1, std::atoi(std::getenv("SWITCH_LAB_CAPTURE_INTERVAL") ?: "3"));
++        state->capture_thread = std::jthread(
++            [state, path = std::string(capture_path), interval](std::stop_token token) {
++                while (!token.stop_requested()) {
++                    for (int i = 0; i < interval && !token.stop_requested(); ++i) {
++                        std::this_thread::sleep_for(std::chrono::seconds(1));
++                    }
++                    if (token.stop_requested() || !state->system.IsPoweredOn()) {
++                        continue;
++                    }
++                    if (state->system.Renderer().IsScreenshotPending()) {
++                        continue;
++                    }
++                    const auto stats = state->system.GetAndResetPerfStats();
++                    LOG_INFO(Frontend, "HeadlessPerf fps={:.1f} speed={:.1f}",
++                             stats.average_game_fps, stats.emulation_speed * 100.0);
++                    const auto frame_stats = VideoCore::HeadlessTelemetry::TakeFrameStats();
++                    if (frame_stats.frames > 0) {
++                        LOG_INFO(Frontend,
++                                 "HeadlessFrame fps={:.1f} avg_ms={:.2f} p50_ms={:.2f} "
++                                 "p95_ms={:.2f} p99_ms={:.2f} max_ms={:.2f} frames={}",
++                                 frame_stats.fps, frame_stats.avg_ms, frame_stats.p50_ms,
++                                 frame_stats.p95_ms, frame_stats.p99_ms, frame_stats.max_ms,
++                                 frame_stats.frames);
++                    }
++                    const auto layout = state->emu_window->GetFramebufferLayout();
++                    auto bits = std::make_shared<std::vector<u8>>(
++                        static_cast<size_t>(layout.width) * layout.height * 4);
++                    state->system.Renderer().RequestScreenshot(
++                        bits->data(),
++                        [bits, path, w = layout.width, h = layout.height](bool) {
++                            static std::mutex capture_mutex;
++                            std::scoped_lock lock{capture_mutex};
++                            const std::string tmp_path = path + ".tmp";
++                            std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);
++                            if (!out) {
++                                LOG_ERROR(Frontend, "Failed to open capture file {}", tmp_path);
++                                return;
++                            }
++                            out << "P6\n" << w << " " << h << "\n255\n";
++                            for (size_t i = 0; i + 3 < bits->size(); i += 4) {
++                                const char rgb[3] = {static_cast<char>((*bits)[i + 2]),
++                                                     static_cast<char>((*bits)[i + 1]),
++                                                     static_cast<char>((*bits)[i + 0])};
++                                out.write(rgb, 3);
++                            }
++                            out.flush();
++                            const bool ok = static_cast<bool>(out);
++                            out.close();
++                            if (!ok) {
++                                LOG_ERROR(Frontend, "Failed to write capture file {}", tmp_path);
++                                return;
++                            }
++                            if (std::rename(tmp_path.c_str(), path.c_str()) != 0) {
++                                LOG_ERROR(Frontend, "Failed to publish capture file {}", path);
++                                return;
++                            }
++                            LOG_INFO(Frontend, "Captured frame to {}", path);
++                        },
++                        layout);
++                }
++            });
++    }
++
+     return SDL_APP_CONTINUE;
+ }
+ extern "C" SDL_AppResult SDL_AppIterate(void *appstate) {
+@@ -339,12 +423,28 @@ extern "C" void SDL_AppQuit(void *appstate, SDL_AppResult result) {
+     if (state == nullptr) {
+         return;
+     }
++    LOG_INFO(Frontend, "Shutdown: parando capture thread");
++    // Stop our threads before Core::System and the renderer are destroyed.
++    if (state->capture_thread.joinable()) {
++        state->capture_thread.request_stop();
++        state->capture_thread.join();
++    }
++    LOG_INFO(Frontend, "Shutdown: capture thread parada");
++    if (state->vk_window) {
++        state->vk_window->StopControlThread();
++    }
++    LOG_INFO(Frontend, "Shutdown: control thread parada");
+     state->system.DetachDebugger();
+     if (state->system.IsPoweredOn()) {
++        LOG_INFO(Frontend, "Shutdown: pausando system");
+         state->system.Pause();
++        LOG_INFO(Frontend, "Shutdown: ShutdownMainProcess inicio");
+         state->system.ShutdownMainProcess();
++        LOG_INFO(Frontend, "Shutdown: ShutdownMainProcess fim");
+     }
++    LOG_INFO(Frontend, "Shutdown: deletando state");
+     delete state;
++    LOG_INFO(Frontend, "Shutdown: state deletado");
+ }
+ 
+ #define VMA_IMPLEMENTATION

@@ -1,69 +1,74 @@
-# switch-lab 0.1 — release estável
+# switch-lab 0.6 — headless com telemetria real
 
-Laboratório headless de Switch no Termux, **sem APK**. Esta pasta é isolada da versão de desenvolvimento (`~/switch-lab`): binário, SDL3, config, estado, prints e logs ficam aqui.
+Eden nativo bionic + Turnip + `VK_EXT_headless_surface`, sem APK, sem X11 e sem proot.
+Esta versão ataca o que a auditoria da 0.5 apontou: teardown, FPS médio enganoso e
+captura PPM não atômica.
 
-## O que funciona nesta release
+## O que mudou em relação à 0.5
 
-- Eden `ef22d01ad266118edfd67c7e04a07e4f019023a8` (`yuzu-cmd`/`eden-cli`) em proot Ubuntu glibc.
-- Xvfb `:99` 1280x720 + openbox + screenshot/input via `ffmpeg`/`xdotool`.
-- MCP local com 15 tools (`lab_start`, `lab_stop`, `lab_restart`, `lab_screenshot`, `lab_input_*`, `lab_log`, `lab_fps`, `lab_temperature`, `lab_status`, `lab_record`, `lab_probe`).
-- Vulkan por **lavapipe (software)** — compatível e estável; Turnip/Adreno ainda falha neste build glibc.
-- NRO e NSP (NSP precisa de `prod.keys` local em `home/.local/share/eden/keys/prod.keys`, modo 600).
-- Validado com NRO `games/sdl2-simple.nro` (frame real) e Celeste NSP **também na 0.1** (intro/título/menu; 2–3 FPS no lavapipe em 0.5x).
+- **Frame time real** (`HeadlessFrame fps=… avg_ms=… p50_ms=… p95_ms=… p99_ms=… max_ms=…`):
+  medido no caminho do `RendererVulkan::Composite`, não só a média de 5 s.
+- **Screenshot atômico**: o Eden escreve `headless.ppm.tmp` + `rename()`, e o MCP valida
+  header P6, tamanho e mtime antes de converter. Nunca entrega frame truncado.
+- **Shutdown seguro**: `SDL_AppQuit` junta a thread de captura e a thread do FIFO **antes**
+  de `ShutdownMainProcess()`. O callback de screenshot deixa de ser uma thread `detach`.
+- **`HostMemory::Unmap` fora do range** loga `Out-of-range unmap` e faz clamp em vez de
+  abortar no teardown (o antigo assert `host_memory.cpp:770`).
+- **Launcher por instância**: o root é derivado do caminho do script; HOME/XDG, shader
+  cache, TMPDIR, SD, FIFO, captura e logs ficam isolados por cópia da árvore.
+- **MCP 0.6**: `lab_mem` (RSS/PSS/threads/CPU), `lab_health` (assert/FORTIFY/PPM age),
+  `lab_input_seq`, `lab_pad_button/axis/reset` (gamepad virtual nativo), `lab_screenshot(fresh=True)`
+  e `lab_record` em timelapse.
 
-## Início rápido
+## Números (Celeste, S25 Ultra)
+
+| Versão | RSS | PSS | Threads | CPU | FPS | p99 |
+|---|---|---|---|---|---|---|
+| 0.5 | ~1,9 GB | ~1,3 GB | 42 | ~127% | 60,0 | não medido |
+| **0.6** | 3,37 GB¹ | 2,30 GB¹ | 43 | ~139% | 59,8–60,1 | 17,5–19,2 ms |
+
+¹ primeira execução, cache de shader frio; a comparação com a 0.5 (cache quente)
+ainda precisa de um run 0.6 aquecido. O foco da 0.6 é estabilidade/telemetria/input,
+não redução de memória. Detalhes em `PERFORMANCE.md`.
+
+## Build reproduzível
 
 ```sh
-# display
-Xvfb :99 -screen 0 1280x720x24 -ac -listen tcp -nolisten unix &
-openbox --sm-disable &
-export DISPLAY=:99
+# dependências Termux já usadas pela 0.5
+pkg install clang cmake ninja sdl3 vulkan-loader-generic mesa-vulkan-icd-freedreno \
+            boost openssl fmt zstd lz4 libopus ffmpeg hidapi libusb
 
-# NRO
-SWITCH_LAB_GAME=$HOME/switch-lab-0.1/games/sdl2-simple.nro \
-  bash ~/switch-lab-0.1/scripts/run-emu.sh
+# fonte + patch
+git clone https://git.eden-emu.dev/eden-emu/eden.git ~/switch-lab/src/eden
+cd ~/switch-lab/src/eden
+git checkout ef22d01ad266118edfd67c7e04a07e4f019023a8
+git apply ~/switch-lab-0.6/patches/eden-0.6-m1.patch
 
-# print
-ffmpeg -f x11grab -video_size 1280x720 -framerate 5 -i :99.0 -frames:v 1 -y shot.png
+# build (script desta release)
+bash ~/switch-lab-0.6/scripts/build-termux.sh
 ```
 
-## MCP
+O build usa `-DCMAKE_SYSTEM_NAME=Linux` (o CMake do Termux detecta `ANDROID=ON`),
+SDL3 do Termux, headers Vulkan bundled, `ENABLE_CUBEB=OFF` e `-j6`.
+`-U__ANDROID__` no C++ ainda é a dívida herdada da 0.5; os arquivos C compilam como
+bionic de verdade. A migração para `EDEN_TERMUX_BIONIC` é meta da 0.7+.
 
-Registrado no OpenCode como `switch-lab-0.1` (stdio, `protocol: legacy`). Exemplo:
+## Uso
 
-```js
-await tools["switch_lab_0_1"].lab_start({game:".../jogo.nro", backend:"vulkan"});
-await tools["switch_lab_0_1"].lab_screenshot({});
+```sh
+SWITCH_LAB_GAME=/caminho/jogo.nsp \
+  bash ~/switch-lab-0.6/scripts/run-headless.sh
 ```
 
-Se o nome normalizado for outro, confira em `/mcps` ou `opencode mcp list`.
+MCP: `switch-lab-0.6` (`tools["switch_lab_0_6"]`), com
+`lab_start`, `lab_benchmark`, `lab_screenshot`, `lab_mem`, `lab_health`,
+`lab_input_key`, `lab_input_seq`, `lab_input_analog`, `lab_pad_button`,
+`lab_pad_axis`, `lab_pad_reset`, `lab_record`, `lab_log`.
 
 ## Limitações honestas
 
-- Renderização em **lavapipe**: 3–13 FPS no Celeste a 0.5x. Não é 60 FPS; a aceleração real (Turnip) está em desenvolvimento na pasta `~/switch-lab`.
-- NSP: usar somente arquivos do dono; não subir para serviços externos. `prod.keys`/`title.keys` nunca vão para git nem para esta pasta (apenas link/cópia 600 local).
-- Não rode esta release e a dev ao mesmo tempo no mesmo `:99` sem necessidade.
-
-## Estrutura
-
-```
-bin/eden-cli              binário Eden (glibc)
-lib/libSDL3.so*           SDL3 com X11
-scripts/run-emu.sh        launcher isolado
-scripts/eden-config.py    ajuste idempotente do ini
-mcp/switch_lab_mcp.py     servidor MCP
-games/                    NROs de teste
-home/                     HOME/XDG isolados (config, saves, keys)
-shots/ logs/ state/       artefatos
-VERSION SHA256SUMS        proveniência
-```
-
-## Reverter/remover
-
-Apagar esta pasta não afeta `~/switch-lab` (dev), o proot Ubuntu nem seus jogos. Para parar processos: `pkill -f switch-lab-0.1`.
-
-## Repositório
-
-- https://github.com/DuduSync/switch-lab
-- Release 0.1: binário Eden + scripts + MCP. Jogos, chaves e firmware **não** entram no git.
-- Print do NRO validado: `docs/screenshots/nro-0.1.png`.
+- Só Celeste (2D) e NROs foram validados; jogo 3D comercial ainda não.
+- Áudio mudo (sink nulo); vídeo 60 FPS ainda não existe (`lab_record` é timelapse).
+- A captura é síncrona: um stall por captura aparece no `max_ms`/`p99`.
+- `-U__ANDROID__` global no C++ continua sendo dívida técnica.
+- NSP/NSZ, chaves e firmware não são distribuídos; use dump próprio.
